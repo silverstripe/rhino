@@ -98,17 +98,20 @@ class CmsBuildsProcessor extends BuildsProcessor
             ];
             $hasBranchData = false;
             foreach ($cmsMajors as $cmsMajor) {
-                $majorCell = $this->buildCmsCell(
-                    $requester,
-                    $refetch,
-                    $account,
-                    $repo,
-                    $this->getRunName($repo),
-                    $manager->getMappedMajorBranches($repo, $cmsMajor),
-                    $majorBranches
-                );
-                $row[$cmsMajor] = $majorCell;
-                $hasBranchData = $hasBranchData || $majorCell !== '';
+                // Majors which are not in full support only show their minor columns
+                if ($manager->isCmsMajorInFullSupport($cmsMajor)) {
+                    $majorCell = $this->buildCmsCell(
+                        $requester,
+                        $refetch,
+                        $account,
+                        $repo,
+                        $this->getRunName($repo),
+                        $manager->getMappedMajorBranches($repo, $cmsMajor),
+                        $majorBranches
+                    );
+                    $row[$cmsMajor] = $majorCell;
+                    $hasBranchData = $hasBranchData || $majorCell !== '';
+                }
 
                 foreach ($manager->getVisibleCmsVersionsForMajor($cmsMajor) as $cmsVersion) {
                     $cell = $this->buildCmsCell(
@@ -183,9 +186,8 @@ class CmsBuildsProcessor extends BuildsProcessor
             if ($versions !== []) {
                 return $versions[0];
             }
-            return $cmsMajor;
         }
-        return '';
+        return $cmsMajors[0] ?? '';
     }
 
     /**

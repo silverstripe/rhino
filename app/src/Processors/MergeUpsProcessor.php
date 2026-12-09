@@ -7,6 +7,7 @@ use App\DataFetcher\Requesters\AbstractRequester;
 use App\DataFetcher\Requesters\RestRequester;
 use SilverStripe\SupportedModules\BranchLogic;
 use SilverStripe\SupportedModules\MetaData;
+use App\Misc\FullSupportRule;
 use App\Misc\SupportedModulesManager;
 
 class MergeUpsProcessor extends AbstractProcessor
@@ -62,28 +63,17 @@ EOT;
 
     public function process(bool $refetch): array
     {
-        $apiConfig = new GitHubApiConfig();
-        $requester = new RestRequester($apiConfig);
-        $manager = new SupportedModulesManager();
-        $modules = $manager->getModules();
-
-        $repoList = [];
-        foreach (['regular', 'other'] as $moduleType) {
-            foreach ($modules[$moduleType] as $account => $repos) {
-                foreach ($repos as $repo) {
-                    $repoList[] = [$account, $repo];
-                }
-            }
-        }
+        $requester = $this->createRequester();
+        $fullSupportRule = $this->createFullSupportRule($requester, $refetch);
 
         $rows = [];
-        foreach ($repoList as $githubRepository) {
+        foreach ($this->getRepoList() as $githubRepository) {
             list($account, $repo) = $githubRepository;
 
             // get branches
             $json = $requester->fetch("/repos/$account/$repo?paginate=0", '', $account, $repo, $refetch);
             $defaultBranch = $json->root->default_branch;
-            $repoData = MetaData::getMetaDataForRepository("$account/$repo");
+            $repoData = $this->getRepositoryMetaData("$account/$repo");
             $composerJson = $requester->fetchFile($account, $repo, $defaultBranch, 'composer.json', $refetch);
             $branchesJson = $requester->fetch("/repos/$account/$repo/branches", '', $account, $repo, $refetch)->root
                 ?? [];
@@ -98,6 +88,7 @@ EOT;
                 $allRepoBranches,
                 $composerJson
             );
+            $branches = $fullSupportRule->filterSupportedBranches($branches, $repoData);
             if (empty($branches)) {
                 continue;
             }
@@ -136,6 +127,11 @@ EOT;
             $types = [$nextMajor, "$currentMajor to $nextMajor", $currentMajor, "$previousMajor to $currentMajor",
                 $previousMajor];
             foreach ($types as $type) {
+                // Skip column groups for CMS majors which are not in full support
+                $groupMajor = (int) $type;
+                if (!$fullSupportRule->isCmsMajorInFullSupport($groupMajor)) {
+                    continue;
+                }
                 if (is_numeric($type)) {
                     $toMajor = $type;
                     $colPrefix = "CMS $type";
@@ -211,6 +207,41 @@ EOT;
         }
 
         return $rows;
+    }
+
+    protected function createRequester(): RestRequester
+    {
+        return new RestRequester(new GitHubApiConfig());
+    }
+
+    /**
+     * Returns a list of [account, repo] for all repositories to check.
+     */
+    protected function getRepoList(): array
+    {
+        $modules = (new SupportedModulesManager())->getModules();
+        $repoList = [];
+        foreach (['regular', 'other'] as $moduleType) {
+            foreach ($modules[$moduleType] as $account => $repos) {
+                foreach ($repos as $repo) {
+                    $repoList[] = [$account, $repo];
+                }
+            }
+        }
+        return $repoList;
+    }
+
+    protected function getRepositoryMetaData(string $githubRepository): array
+    {
+        return MetaData::getMetaDataForRepository($githubRepository);
+    }
+
+    /**
+     * Creates the rule for which CMS majors are in full support. Fetches the framework tags once per run.
+     */
+    protected function createFullSupportRule(AbstractRequester $requester, bool $refetch): FullSupportRule
+    {
+        return FullSupportRule::create(MetaData::getAllRepositoryMetaData(false), $requester, $refetch);
     }
 
     /**

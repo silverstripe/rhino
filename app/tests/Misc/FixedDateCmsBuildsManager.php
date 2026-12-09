@@ -21,12 +21,16 @@ class FixedDateCmsBuildsManager extends CmsBuildsManager
     }
 
     /**
-     * Prevents any real network call; raw-metadata-dependent paths are bypassed by the
-     * loadLocksteppedRepos / loadSupportedModuleMajorMappings overrides below.
+     * Prevents any real network call. Returns only the framework item, which the full-support rule needs
+     * (highest major 7); the lockstepped and module-mapping paths are bypassed by the overrides below.
      */
     protected function fetchAllRepositoryMetaData(bool $refetch): array
     {
-        return [];
+        return [[
+            'github' => 'silverstripe/silverstripe-framework',
+            'packagist' => 'silverstripe/framework',
+            'majorVersionMapping' => ['4' => ['4'], '5' => ['5'], '6' => ['6'], '7' => ['7']],
+        ]];
     }
 
     /**

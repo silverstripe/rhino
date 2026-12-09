@@ -3,6 +3,7 @@
 namespace App\Tests\Misc;
 
 use App\DataFetcher\Requesters\AbstractRequester;
+use stdClass;
 
 /**
  * Test requester that serves files from an in-memory array instead of making HTTP requests.
@@ -10,9 +11,11 @@ use App\DataFetcher\Requesters\AbstractRequester;
 class ArrayRequester extends AbstractRequester
 {
     /**
-     * Initialises the requester with the in-memory file map.
+     * Initialises the requester with the in-memory file map and the framework tag names to serve.
+     *
+     * @param string[] $frameworkTags
      */
-    public function __construct(private array $files)
+    public function __construct(private array $files, private array $frameworkTags = [])
     {
     }
 
@@ -40,6 +43,22 @@ class ArrayRequester extends AbstractRequester
             'repositories.json' => json_decode($this->files['repositories.json']),
             default => null,
         };
+    }
+
+    /**
+     * Serves the framework tags from memory without touching the database or network.
+     */
+    public function fetch(
+        string $path,
+        string $postBody,
+        string $account,
+        string $repo,
+        bool $refetch
+    ): stdClass {
+        $tags = $path === '/repos/silverstripe/silverstripe-framework/tags'
+            ? array_map(fn (string $name) => (object) ['name' => $name], $this->frameworkTags)
+            : [];
+        return (object) ['root' => $tags];
     }
 
     /**
