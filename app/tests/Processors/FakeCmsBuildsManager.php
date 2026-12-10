@@ -17,7 +17,8 @@ class FakeCmsBuildsManager extends CmsBuildsManager
         private array $visibleRepos,
         private array $cmsMajors,
         private array $versionsByMajor,
-        private array $mappingsByRepo
+        private array $mappingsByRepo,
+        private array $notFullSupportMajors = []
     ) {
     }
 
@@ -66,5 +67,13 @@ class FakeCmsBuildsManager extends CmsBuildsManager
     public function getMappedMajorBranches(string $repo, string $cmsMajor): array
     {
         return $this->mappingsByRepo[$repo]['major'][$cmsMajor] ?? [];
+    }
+
+    /**
+     * Treats every major as in full support unless it is listed as not in full support.
+     */
+    public function isCmsMajorInFullSupport(string $cmsMajor): bool
+    {
+        return !in_array($cmsMajor, $this->notFullSupportMajors, true);
     }
 }

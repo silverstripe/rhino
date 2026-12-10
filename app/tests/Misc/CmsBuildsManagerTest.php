@@ -4,6 +4,7 @@ namespace App\Tests\Misc;
 
 use App\Misc\CmsBuildsManager;
 use DateTimeImmutable;
+use PHPUnit\Framework\Attributes\DataProvider;
 use SilverStripe\Dev\SapphireTest;
 
 class CmsBuildsManagerTest extends SapphireTest
@@ -35,7 +36,84 @@ class CmsBuildsManagerTest extends SapphireTest
         $manager = new FixedDateCmsBuildsManager(new DateTimeImmutable('2026-03-23 Pacific/Auckland'));
         $manager->load(new ArrayRequester($this->getFiles()), false);
 
-        $this->assertSame(['6', '5'], $manager->getVisibleCmsMajors());
+        // the next major is always shown on top of the roadmap majors
+        $this->assertSame(['7', '6', '5'], $manager->getVisibleCmsMajors());
+    }
+
+    public function testNextMajorIsVisibleAndMappedFromSupportedModules(): void
+    {
+        $manager = new FixedDateCmsBuildsManager(
+            new DateTimeImmutable('2026-03-23 Pacific/Auckland'),
+            [
+                'silverstripe-admin' => ['6' => ['3'], '7' => ['4']],
+                'silverstripe-cms' => ['6' => ['6']],
+            ],
+            [
+                'silverstripe-admin' => ['6' => ['3'], '7' => ['4']],
+                'silverstripe-config' => ['5' => ['2'], '6' => ['3'], '7' => ['4']],
+                'seven-only-module' => ['7' => ['1']],
+            ]
+        );
+        $manager->load(new ArrayRequester($this->getFiles()), false);
+
+        $this->assertSame(['7', '6', '5'], $manager->getVisibleCmsMajors());
+        $this->assertSame([], $manager->getVisibleCmsVersionsForMajor('7'));
+        $this->assertSame(['4'], $manager->getMappedMajorBranches('silverstripe-admin', '7'));
+        $this->assertSame(['4'], $manager->getMappedMajorBranches('silverstripe-config', '7'));
+        $this->assertSame(['1'], $manager->getMappedMajorBranches('seven-only-module', '7'));
+        $this->assertSame([], $manager->getMappedMajorBranches('silverstripe-cms', '7'));
+        $this->assertContains('seven-only-module', $manager->getVisibleRepoNames());
+        $this->assertSame(['5.4'], $manager->getVisibleCmsVersionsForMajor('5'));
+    }
+
+    public function testNextMajorArrivingViaRoadmapGivesSingleMajor(): void
+    {
+        $files = $this->getFiles();
+        $files['consts.php'] = str_replace(
+            "const INSTALLER_TO_REPO_MINOR_VERSIONS = [",
+            "const INSTALLER_TO_REPO_MINOR_VERSIONS = [\n    '7.0' => ['silverstripe-admin' => '4.0'],",
+            $files['consts.php']
+        );
+        $data = json_decode($files['data.json'], true);
+        $data['data'][] = [
+            'version' => '7.0',
+            'releaseDate' => '2026-12',
+            'partialSupport' => '2027-12',
+            'supportEnds' => '2028-12',
+        ];
+        $files['data.json'] = json_encode($data, JSON_THROW_ON_ERROR);
+        $manager = new FixedDateCmsBuildsManager(
+            new DateTimeImmutable('2026-03-23 Pacific/Auckland'),
+            ['silverstripe-admin' => ['6' => ['3'], '7' => ['4']]]
+        );
+        $manager->load(new ArrayRequester($files), false);
+
+        $this->assertSame(['7', '6', '5'], $manager->getVisibleCmsMajors());
+        $this->assertSame(['7.0'], $manager->getVisibleCmsVersionsForMajor('7'));
+        $this->assertSame(['4'], $manager->getMappedMajorBranches('silverstripe-admin', '7'));
+    }
+
+    public static function provideFullSupportFromFrameworkTags(): array
+    {
+        return [
+            'beta tag does not count' => [['7.1.0', '7.2.0-beta1'], true, true, false],
+            'exact tag drops the previous major' => [['7.2.0'], true, false, false],
+        ];
+    }
+
+    #[DataProvider('provideFullSupportFromFrameworkTags')]
+    public function testIsCmsMajorInFullSupportUsesFrameworkMetadataAndTags(
+        array $tags,
+        bool $expectedSeven,
+        bool $expectedSix,
+        bool $expectedFive
+    ): void {
+        $manager = new FixedDateCmsBuildsManager(new DateTimeImmutable('2026-03-23 Pacific/Auckland'));
+        $manager->load(new ArrayRequester($this->getFiles(), $tags), false);
+
+        $this->assertSame($expectedSeven, $manager->isCmsMajorInFullSupport('7'));
+        $this->assertSame($expectedSix, $manager->isCmsMajorInFullSupport('6'));
+        $this->assertSame($expectedFive, $manager->isCmsMajorInFullSupport('5'));
     }
 
     public function testGetVisibleCmsVersionsForUnknownMajorReturnsEmpty(): void
@@ -53,7 +131,9 @@ class CmsBuildsManagerTest extends SapphireTest
         $manager = new FixedDateCmsBuildsManager(new DateTimeImmutable('2025-06-01'));
         $manager->load(new ArrayRequester($files), false);
 
-        $this->assertSame([], $manager->getVisibleCmsMajors());
+        // only the always-shown next major can remain visible
+        $this->assertSame(['7'], $manager->getVisibleCmsMajors());
+        $this->assertSame([], $manager->getVisibleCmsVersionsForMajor('6'));
     }
 
     public function testVersionMoreThan12MonthsAfterEolIsHidden(): void
@@ -63,7 +143,9 @@ class CmsBuildsManagerTest extends SapphireTest
         $manager = new FixedDateCmsBuildsManager(new DateTimeImmutable('2026-06-01'));
         $manager->load(new ArrayRequester($files), false);
 
-        $this->assertSame([], $manager->getVisibleCmsMajors());
+        // only the always-shown next major can remain visible
+        $this->assertSame(['7'], $manager->getVisibleCmsMajors());
+        $this->assertSame([], $manager->getVisibleCmsVersionsForMajor('6'));
     }
 
     public function testStatusOverrideIsRespected(): void
@@ -142,6 +224,12 @@ PHP2,
     public function testLoadSupportedModuleMajorMappingsExcludesNullPackagistRepos(): void
     {
         $rawItems = [
+            // Framework metadata is needed by the full-support rule
+            [
+                'github' => 'silverstripe/silverstripe-framework',
+                'packagist' => 'silverstripe/framework',
+                'majorVersionMapping' => ['6' => ['6'], '7' => ['7']],
+            ],
             // Has packagist — should be included
             [
                 'github' => 'silverstripe/silverstripe-config',

@@ -86,6 +86,8 @@ class CmsBuildsManager
      */
     private array $supportedModuleMajorMappings = [];
 
+    private ?FullSupportRule $fullSupportRule = null;
+
     private bool $isLoaded = false;
 
     /**
@@ -128,9 +130,14 @@ class CmsBuildsManager
         }
 
         $this->installerToRepoMinorVersions = $this->parseInstallerToRepoMinorVersions($constsPhp);
-        $this->cmsMajorToVersions = $this->deriveVisibleCmsVersions($roadmapJson->data);
+        $this->cmsMajorToVersions = $this->addNextMajor($this->deriveVisibleCmsVersions($roadmapJson->data));
         $this->supportedModuleMajorMappings = $this->loadSupportedModuleMajorMappings($refetch);
         $this->locksteppedRepos = $this->loadLocksteppedRepos($refetch);
+        $this->fullSupportRule = FullSupportRule::create(
+            $this->fetchAllRepositoryMetaData($refetch),
+            $requester,
+            $refetch
+        );
         $this->isLoaded = true;
     }
 
@@ -140,6 +147,17 @@ class CmsBuildsManager
     public function getVisibleCmsMajors(): array
     {
         return array_map('strval', array_keys($this->cmsMajorToVersions));
+    }
+
+    /**
+     * Returns true if the CMS major is in full support, using the same rule as gha-merge-up.
+     */
+    public function isCmsMajorInFullSupport(string $cmsMajor): bool
+    {
+        if ($this->fullSupportRule === null) {
+            throw new LogicException('load() must be called before isCmsMajorInFullSupport()');
+        }
+        return $this->fullSupportRule->isCmsMajorInFullSupport($cmsMajor);
     }
 
     /**
@@ -213,11 +231,34 @@ class CmsBuildsManager
                 }
             }
         }
-        $branchList = array_values($branches);
+        if ($branches === [] && $cmsMajor === $this->getNextMajor()) {
+            // The next major is always shown, even without roadmap versions, so use the supported-modules mapping
+            $branches = array_flip(
+                $this->locksteppedRepos[$repo][$cmsMajor] ?? $this->supportedModuleMajorMappings[$repo][$cmsMajor] ?? []
+            );
+        }
+        $branchList = array_map('strval', array_keys($branches));
         usort($branchList, function (string $a, string $b): int {
             return version_compare($b, $a);
         });
         return $branchList;
+    }
+
+    private function getNextMajor(): string
+    {
+        return (string) ((int) MetaData::HIGHEST_STABLE_CMS_MAJOR + 1);
+    }
+
+    /**
+     * Makes sure the next major (which is in development) is always shown, even if it has no roadmap versions.
+     * Majors are kept in descending order, with a single entry per major.
+     */
+    private function addNextMajor(array $cmsMajorToVersions): array
+    {
+        $nextMajor = $this->getNextMajor();
+        $cmsMajorToVersions[$nextMajor] ??= [];
+        uksort($cmsMajorToVersions, fn($a, $b) => version_compare((string) $b, (string) $a));
+        return $cmsMajorToVersions;
     }
 
     /**
@@ -401,7 +442,8 @@ class CmsBuildsManager
      */
     protected function fetchAllRepositoryMetaData(bool $refetch): array
     {
-        return MetaData::getAllRepositoryMetaData(false, $refetch);
+        // Always read from remote main, the vendor copy may lack mappings for CMS majors in development
+        return MetaData::getAllRepositoryMetaData(false, true);
     }
 
     protected function loadLocksteppedRepos(bool $refetch): array
